@@ -337,7 +337,7 @@ class Standard extends Payzen
         return $this->getConfigData('display_title');
     }
 
-    protected function getRestApiFormTokenData($quote)
+    public function getRestApiFormTokenData($quote)
     {
         $amount = $quote->getGrandTotal();
         $currency = \Lyranetwork\Payzen\Model\Api\Form\Api::findCurrencyByAlphaCode($quote->getQuoteCurrencyCode());
