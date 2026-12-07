@@ -1,3 +1,9 @@
+2.16.3, 2026-12-07:
+- Bug fix: Fix order creation after cart change with Hyvä Checkout.
+- Update all domains payment means.
+- Update all domains supported currencies.
+- [technical] Use getter functions instead of internal KR variables.
+
 2.16.2, 2026-07-08:
 - Bug fix: Fix IPN processing on payment abandonment.
 - Bug fix: Prevent "Invalid file name" error when saving payment configuration when backend logo media folder is missing.

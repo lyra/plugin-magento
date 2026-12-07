@@ -411,14 +411,17 @@ define(
                 });
             },
 
-            placeOrderClick: function(src) {
+            placeOrderClick: async function(src) {
                 var me = this;
                 storage.post(
                     url.build('payzen/payment_rest/token?payzen_action=log_src&form_key=' + $.mage.cookies.get('form_key') + '&payzen_src=' + src)
                 );
 
                 if (PLACE_ORDER === true) {
-                    let validateForm = me.getRestFormToken() && KR.$store.getters.cardsFormExpanded && (KR.$store.state.smartForm.selectedMethod == 'CARDS');
+                    var formToken = me.getRestFormToken();
+                    var isCardsFormExpanded = formToken && await KR.isCardsFormExpanded();
+                    var selectedPaymentMethod = formToken && await KR.getSelectedPaymentMethod();
+                    let validateForm = formToken && isCardsFormExpanded && (selectedPaymentMethod == 'CARDS');
                     if (validateForm && !IS_VALID) {
                         // Expanded card form is selected, let's check form validity.
                         KR.validateForm().then(function(v) {
