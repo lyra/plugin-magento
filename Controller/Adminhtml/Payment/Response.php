@@ -13,6 +13,8 @@ use Lyranetwork\Payzen\Helper\Payment;
 
 class Response extends \Magento\Backend\App\Action
 {
+    const ADMIN_RESOURCE = 'Magento_Sales::create';
+
     /**
      * @var \Lyranetwork\Payzen\Helper\Data
      */
@@ -23,24 +25,21 @@ class Response extends \Magento\Backend\App\Action
      */
     protected $responseProcessor;
 
+    protected $orderLock;
+
     /**
      * @param \Magento\Backend\App\Action\Context $context
      * @param \Lyranetwork\Payzen\Controller\Processor\ResponseProcessor $responseProcessor
+     * @param \Lyranetwork\Payzen\Helper\OrderLock $orderLock
      */
     public function __construct(
         \Magento\Backend\App\Action\Context $context,
         \Lyranetwork\Payzen\Controller\Processor\ResponseProcessor $responseProcessor,
-        \Magento\User\Model\User $user,
-        \Magento\Backend\Model\Auth\Session $authSession
+        \Lyranetwork\Payzen\Helper\OrderLock $orderLock
     ) {
         $this->responseProcessor = $responseProcessor;
         $this->dataHelper = $responseProcessor->getDataHelper();
-
-        $adminUserId = isset($_POST['vads_ext_info_admin_user_id']) ? $_POST['vads_ext_info_admin_user_id'] : false;
-        if ($adminUserId && ! $authSession->getUser()) {
-            $user->load($adminUserId);
-            $authSession->setUser($user);
-        }
+        $this->orderLock = $orderLock;
 
         parent::__construct($context);
     }
@@ -57,9 +56,11 @@ class Response extends \Magento\Backend\App\Action
             $order = $data['order'];
             $response = $data['response'];
 
-            $result = $this->responseProcessor->execute($order, $response);
+            return $this->orderLock->execute($order, function ($order) use ($response) {
+                $result = $this->responseProcessor->execute($order, $response);
 
-            return $this->redirectResponse($order, $result['case'], $result['warn']);
+                return $this->redirectResponse($order, $result['case'], $result['warn']);
+            });
         } catch (\Lyranetwork\Payzen\Model\ResponseException $e) {
             $this->dataHelper->log($e->getMessage(), \Psr\Log\LogLevel::ERROR);
             return $this->redirectError($order);

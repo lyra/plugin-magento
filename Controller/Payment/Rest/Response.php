@@ -10,7 +10,6 @@
 namespace Lyranetwork\Payzen\Controller\Payment\Rest;
 
 use Lyranetwork\Payzen\Model\ResponseException;
-use Magento\Framework\DataObject;
 
 class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
 {
@@ -25,16 +24,6 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
     protected $restHelper;
 
     /**
-     * @var \Magento\Quote\Api\CartManagementInterface
-     */
-    protected $quoteManagement;
-
-    /**
-     * @var \Magento\Checkout\Model\Type\Onepage
-     */
-    protected $onepage;
-
-    /**
      * @var \Lyranetwork\Payzen\Helper\Payment
      */
     protected $paymentHelper;
@@ -43,11 +32,10 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
      * @param \Magento\Framework\App\Action\Context $context
      * @param \Magento\Quote\Api\CartRepositoryInterface $quoteRepository
      * @param \Lyranetwork\Payzen\Controller\Processor\ResponseProcessor $responseProcessor
-     * @param \Lyranetwork\Payzen\Controller\Result\RedirectFactory $payzenRedirectFactory
+     * @param \Magento\Framework\View\Result\PageFactory $resultPageFactory
      * @param \Lyranetwork\Payzen\Helper\Rest $restHelper
-     * @param \Magento\Quote\Api\CartManagementInterface $quoteManagement
-     * @param \Magento\Checkout\Model\Type\Onepage $onepage
      * @param \Lyranetwork\Payzen\Helper\Payment $paymentHelper
+     * @param \Lyranetwork\Payzen\Helper\OrderLock $orderLock
      */
     public function __construct(
         \Magento\Framework\App\Action\Context $context,
@@ -55,16 +43,13 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
         \Lyranetwork\Payzen\Controller\Processor\ResponseProcessor $responseProcessor,
         \Magento\Framework\View\Result\PageFactory $resultPageFactory,
         \Lyranetwork\Payzen\Helper\Rest $restHelper,
-        \Magento\Quote\Api\CartManagementInterface $quoteManagement,
-        \Magento\Checkout\Model\Type\Onepage $onepage,
-        \Lyranetwork\Payzen\Helper\Payment $paymentHelper
+        \Lyranetwork\Payzen\Helper\Payment $paymentHelper,
+        \Lyranetwork\Payzen\Helper\OrderLock $orderLock
     ) {
         $this->restHelper = $restHelper;
-        $this->quoteManagement = $quoteManagement;
-        $this->onepage = $onepage;
         $this->payzenResponseFactory = $responseProcessor->getPayzenResponseFactory();
 
-        parent::__construct($context, $quoteRepository, $responseProcessor, $resultPageFactory, $paymentHelper);
+        parent::__construct($context, $quoteRepository, $responseProcessor, $resultPageFactory, $paymentHelper, $orderLock);
     }
 
     public function execute()
@@ -89,6 +74,8 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
             throw new ResponseException('Invalid response received. Content: ' . json_encode($params));
         }
 
+        $authenticatedStores = $this->restHelper->authenticateResponse($params, $answer, false);
+
         // Wrap payment result to use traditional order creation tunnel.
         $data = $this->restHelper->convertRestResult($answer);
 
@@ -104,11 +91,6 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
         );
 
         if ($response->getExtInfo('from_account')) {
-            $storeId = $response->getExtInfo('store_id');
-
-            // Check the authenticity of the request.
-            $this->checkResponseHash($params, $storeId);
-
             return [
                 'response' => $response,
                 'from_account' => true
@@ -123,6 +105,7 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
 
         $order = $this->dataHelper->getOrderByIncrementId($orderId);
         if (! $order || ! $order->getId()) {
+            $quoteId = null;
             $this->dataHelper->log("Order not found with ID #{$orderId}.", \Psr\Log\LogLevel::ERROR);
             if ($quoteId = $response->getExtInfo("quote_id")) {
                 $this->dataHelper->log("Searching order by quote ID #{$quoteId}.");
@@ -134,18 +117,9 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
             }
         }
 
-        // Disable quote.
-        $quote = $this->quoteRepository->get($order->getQuoteId());
-        if ($quote->getIsActive()) {
-            $quote->setIsActive(false);
-            $this->quoteRepository->save($quote);
-            $this->dataHelper->log("Cleared quote, order ID: #{$orderId}.");
+        if (! in_array((string) $order->getStoreId(), $authenticatedStores, true)) {
+            throw new ResponseException('REST signature does not match order store.');
         }
-
-        $storeId = $order->getStore()->getId();
-
-        // Check the authenticity of the request.
-        $this->checkResponseHash($params, $storeId);
 
         return [
             'response' => $response,
@@ -153,13 +127,11 @@ class Response extends \Lyranetwork\Payzen\Controller\Payment\Response
         ];
     }
 
-    private function checkResponseHash($params, $storeId)
+    protected function processResponse($order, $response)
     {
-        if (! $this->restHelper->checkResponseHash($params, $this->restHelper->getReturnKey($storeId))) {
-            // Authentication failed.
-            throw new ResponseException(
-                "{$this->dataHelper->getIpAddress()} tries to access payzen/payment_rest/response page without valid signature with parameters: " . json_encode($params)
-            );
-        }
+        $this->restHelper->validateOrderPayment($order, $response);
+        $this->restHelper->deactivateOrderQuote($order, $this->quoteRepository);
+
+        return parent::processResponse($order, $response);
     }
 }

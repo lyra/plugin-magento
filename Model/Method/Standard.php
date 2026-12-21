@@ -137,7 +137,8 @@ class Standard extends Payzen
         // Set payment_src to MOTO for backend payments.
         if ($this->dataHelper->isBackend()) {
             $this->payzenRequest->set('payment_src', 'MOTO');
-            $this->payzenRequest->addExtInfo('admin_user_id', $this->authSession->getUser()->getId());
+            $this->payzenRequest->set('return_mode', 'GET');
+
             return;
         }
 
@@ -390,9 +391,15 @@ class Standard extends Payzen
             'currency' => $currency->getAlpha3(),
             'amount' => $currency->convertAmountToInteger($amount),
             'metadata' => [
-                'quote_id' => $quote->getId()
+                'quote_id' => $quote->getId(),
+                'store_id' => $quote->getStoreId()
             ]
         ];
+
+        $notifyUrl = $this->dataHelper->getRestNotifyUrl();
+        if ($notifyUrl !== null) {
+            $data['ipnTargetUrl'] = $notifyUrl;
+        }
 
         // Check if capture_delay is overriden in standard submodule.
         $captureDelay = is_numeric($this->getConfigData('capture_delay')) ? $this->getConfigData('capture_delay') :
@@ -505,9 +512,15 @@ class Standard extends Payzen
             'currency' => $currency->getAlpha3(),
             'amount' => $currency->convertAmountToInteger($amount),
             'metadata' => [
+                'store_id' => $order->getStoreId(),
                 'update_order' => $this->getConfigData('rest_update_order')
             ]
         ];
+
+        $notifyUrl = $this->dataHelper->getRestNotifyUrl();
+        if ($notifyUrl !== null) {
+            $data['ipnTargetUrl'] = $notifyUrl;
+        }
 
         $validationMode = $this->getConfigData('validation_mode');
         if (! is_null($validationMode)) {

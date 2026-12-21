@@ -117,7 +117,7 @@ class CheckProcessor
                     if ($orderTransId && ($orderTransId !== $response->get('trans_id'))) {
                         $this->dataHelper->log("Abandoned or expired payment IPN ignored for order #{$order->getIncrementId()}. Another payment session was initiated with transaction ID #{$response->get('trans_id')}.");
 
-                        die('<span style="display:none">KO-Payment abandoned or expired.' . "\n" . '</span>');
+                        throw new ResponseException('KO-Payment abandoned or expired.');
                     }
                 }
 
@@ -135,7 +135,7 @@ class CheckProcessor
                     && ((($response->get('order_status') === 'UNPAID') && ($response->get('order_cycle') === 'CLOSED')) || ($response->get('url_check_src') !== 'MERCH_BO')))) {
                 $this->dataHelper->log("Abandoned payment IPN ignored for already processed order #{$order->getIncrementId()}.");
 
-                die('<span style="display:none">KO-Payment abandoned.' . "\n" . '</span>');
+                throw new ResponseException('KO-Payment abandoned.');
             }
 
             // Payment already processed.
