@@ -11,6 +11,8 @@ namespace Lyranetwork\Payzen\Controller\Adminhtml\Payment;
 
 class Validate extends \Magento\Backend\App\Action implements \Magento\Framework\App\ActionInterface
 {
+    const ADMIN_RESOURCE = 'Magento_Sales::review_payment';
+
     /**
      * @var \Lyranetwork\Payzen\Helper\Data
      */

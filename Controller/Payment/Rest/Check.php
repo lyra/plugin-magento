@@ -9,9 +9,7 @@
  */
 namespace Lyranetwork\Payzen\Controller\Payment\Rest;
 
-use \Lyranetwork\Payzen\Helper\Payment;
 use Lyranetwork\Payzen\Model\ResponseException;
-use Magento\Framework\DataObject;
 
 class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
 {
@@ -24,11 +22,6 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
      * @var \Magento\Store\Model\StoreManagerInterface
      */
     protected $storeManager;
-
-    /**
-     * @var \Magento\Quote\Api\CartManagementInterface
-     */
-    protected $quoteManagement;
 
     /**
      * @var \Magento\Quote\Api\CartRepositoryInterface
@@ -46,37 +39,28 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
     protected $restHelper;
 
     /**
-     * @var \Magento\Checkout\Model\Type\Onepage
-     */
-    protected $onepage;
-
-    /**
      * @param \Magento\Framework\App\Action\Context $context
      * @param \Lyranetwork\Payzen\Controller\Processor\CheckProcessor $checkProcessor
      * @param \Magento\Framework\Controller\Result\RawFactory $rawResultFactory
      * @param \Lyranetwork\Payzen\Helper\Rest $restHelper
-     * @param \Magento\Quote\Api\CartManagementInterface $quoteManagement
      * @param \Magento\Quote\Api\CartRepositoryInterface $quoteRepository
-     * @param \Magento\Checkout\Model\Type\Onepage $onepage
+     * @param \Lyranetwork\Payzen\Helper\OrderLock $orderLock
      */
     public function __construct(
         \Magento\Framework\App\Action\Context $context,
         \Lyranetwork\Payzen\Controller\Processor\CheckProcessor $checkProcessor,
         \Magento\Framework\Controller\Result\RawFactory $rawResultFactory,
         \Lyranetwork\Payzen\Helper\Rest $restHelper,
-        \Magento\Quote\Api\CartManagementInterface $quoteManagement,
         \Magento\Quote\Api\CartRepositoryInterface $quoteRepository,
-        \Magento\Checkout\Model\Type\Onepage $onepage
+        \Lyranetwork\Payzen\Helper\OrderLock $orderLock
     ) {
         $this->restHelper = $restHelper;
-        $this->quoteManagement = $quoteManagement;
         $this->quoteRepository = $quoteRepository;
-        $this->onepage = $onepage;
         $this->dataHelper = $checkProcessor->getDataHelper();
         $this->storeManager = $checkProcessor->getStoreManager();
         $this->payzenResponseFactory = $checkProcessor->getPayzenResponseFactory();
 
-        parent::__construct($context, $checkProcessor, $rawResultFactory);
+        parent::__construct($context, $checkProcessor, $rawResultFactory, $orderLock);
     }
 
     protected function prepareResponse($params)
@@ -93,8 +77,10 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
             throw new ResponseException('<span style="display:none">KO-Invalid IPN request received.' . "\n" . '</span>');
         }
 
+        $authenticatedStores = $this->restHelper->authenticateResponse($params, $answer, true);
+
         // Wrap payment result to use traditional order creation tunnel.
-        $answer['kr-src'] = $params['kr-src'] ? $params['kr-src'] : '';
+        $answer['kr-src'] = isset($params['kr-src']) ? $params['kr-src'] : '';
         $data = $this->restHelper->convertRestResult($answer);
 
         // Convert REST result to standard form response.
@@ -116,7 +102,7 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
             if ($abandonedPayment) {
                 $this->dataHelper->log('Abandoned payment IPN ignored.');
                 $this->dataHelper->log('IPN URL PROCESS END.');
-                die('Abandoned payment IPN ignored.');
+                throw new ResponseException('Abandoned payment IPN ignored.');
             } else {
                 throw new ResponseException('Order ID is empty.');
             }
@@ -124,14 +110,12 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
 
         $order = $this->dataHelper->getOrderByIncrementId($orderId);
         if (! $order) {
+            $quoteId = null;
             $this->dataHelper->log("Order not found with ID #{$orderId}.", \Psr\Log\LogLevel::ERROR);
             if ($quoteId = $response->getExtInfo("quote_id")) {
                 $this->dataHelper->log("Searching order by quote ID #{$quoteId}.");
 
                 $order = $this->dataHelper->getOrderByQuoteId($quoteId);
-                if ($order) {
-                    $this->restHelper->updateTransactionOrderId($response->get('trans_uuid'), $order->getIncrementId());
-                }
             }
 
             if (! $quoteId || ! $order) {
@@ -139,52 +123,16 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
             }
         }
 
-        if (! $order->getId()) {
-            // Backward compatibility with older versions.
-            if ($quoteId = (int) $response->getExtInfo('quote_id')) {
-                if ($this->quoteRepository->get($quoteId)->getId()) {
-                    $this->dataHelper->log("Quote not found with ID #{$quoteId}.", \Psr\Log\LogLevel::ERROR);
-                    throw new ResponseException($response->getOutputForGateway('order_not_found'));
-                }
-
-                $quote = $this->quoteRepository->get($quoteId);
-                $this->saveOrderForQuote($quote);
-
-                // Dispatch save order event.
-                $result = new DataObject();
-                $result->setData('success', true);
-                $result->setData('error', false);
-
-                $this->_eventManager->dispatch(
-                    'checkout_controller_onepage_saveOrder',
-                    [
-                        'result' => $result,
-                        'action' => $this
-                    ]
-                );
-
-                // Load newly created order.
-                $order = $this->dataHelper->getOrderByIncrementId($quote->getReservedOrderId());
-                if (! $order || ! $order->getId()) {
-                    $this->dataHelper->log("Order cannot be created. Quote ID: #{$quoteId}, reserved order ID: #{$quote->getReservedOrderId()}.", \Psr\Log\LogLevel::ERROR);
-                    throw new ResponseException($response->getOutputForGateway('ko', 'Error when trying to create order.'));
-                }
-            } else {
-                $this->dataHelper->log("Order not found with ID #{$orderId}.", \Psr\Log\LogLevel::ERROR);
-                throw new ResponseException("Order not found with ID #{$orderId}.");
-            }
+        $storeId = $order->getStoreId();
+        if (! in_array((string) $storeId, $authenticatedStores, true)) {
+            $this->dataHelper->log("REST signature does not match store for order #{$orderId}.", \Psr\Log\LogLevel::ERROR);
+            throw new ResponseException('REST signature does not match order store.');
         }
 
-        // Disable quote.
-        $quote = $this->quoteRepository->get($order->getQuoteId());
-        if ($quote->getIsActive()) {
-            $quote->setIsActive(false);
-            $this->quoteRepository->save($quote);
-            $this->dataHelper->log("Cleared quote, order ID: #{$orderId}.");
-        }
+        $this->storeManager->setCurrentStore($storeId);
 
         // Case of failure or expiration when retries are enabled and Update Order option is not enabled, do nothing before last attempt.
-        if (! $response->isAcceptedPayment() && ($answer['orderCycle'] !== 'CLOSED')
+        if (! $response->isAcceptedPayment() && ($response->get('order_cycle') !== 'CLOSED')
             && ! $response->getExtInfo('update_order') && ($response->get('url_check_src') !== 'MERCH_BO')) {
             $this->dataHelper->log("Payment is not accepted but buyer can try to re-order. Do not process order at this time.
                 Order ID: #{$orderId}.");
@@ -194,24 +142,7 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
         if (in_array($response->getTransStatus(), \Lyranetwork\Payzen\Helper\Data::$abandonedStatuses) || $response->get('order_status') === 'ABANDONED') {
             $this->dataHelper->log("Abandoned or Expired payment IPN ignored for order #{$order->getIncrementId()}.");
 
-            die('<span style="display:none">KO-Payment abandoned or expired.' . "\n" . '</span>');
-        }
-
-        // Get store id from order.
-        $storeId = $order->getStore()->getId();
-
-        // Init app with correct store ID.
-        $this->storeManager->setCurrentStore($storeId);
-
-        // Check the authenticity of the request.
-        if (! $this->restHelper->checkResponseHash($params, $this->restHelper->getPrivateKey($storeId))) {
-            // Authentication failed.
-            $this->dataHelper->log(
-                "{$this->dataHelper->getIpAddress()} tries to access payzen/payment_rest/response page without valid signature with parameters: " . json_encode($params),
-                \Psr\Log\LogLevel::ERROR
-            );
-
-            throw new ResponseException($response->getOutputForGateway('auth_fail'));
+            throw new ResponseException('KO-Payment abandoned or expired.');
         }
 
         return [
@@ -220,18 +151,15 @@ class Check extends \Lyranetwork\Payzen\Controller\Payment\Check
         ];
     }
 
-    protected function saveOrderForQuote($quote)
+    protected function processResponse($order, $response)
     {
-        try {
-            $this->onepage->setQuote($quote);
-            if ($quote->getCustomerId()) {
-                $this->onepage->getCustomerSession()->loginById($quote->getCustomerId());
-            }
+        $this->restHelper->validateOrderPayment($order, $response);
+        $this->restHelper->deactivateOrderQuote($order, $this->quoteRepository);
 
-            $this->onepage->saveOrder();
-        } catch (Exception $e) {
-            $this->dataHelper->log("Order cannot be created. Quote ID: #{$quote->getId()}, reserved order ID: #{$quote->getReservedOrderId()}.", \Psr\Log\LogLevel::ERROR);
-            throw new ResponseException('Error when trying to create order.');
+        if ((string) $response->get('order_id') !== (string) $order->getIncrementId()) {
+            $this->restHelper->updateTransactionOrderId($response->get('trans_uuid'), $order->getIncrementId());
         }
+
+        return parent::processResponse($order, $response);
     }
 }

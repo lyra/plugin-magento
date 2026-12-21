@@ -1,3 +1,10 @@
+2.16.4, 2026-12-21:
+- Bug fix: Security vulnerability fixed to prevent unauthorized restoration of an admin session.
+- Bug fix: Security vulnerability fixed to pay an amount different from order amount.
+- Bug fix: Reject empty signature keys during IPN/return hash validation.
+- Improve MOTO payment management from Magento admin.
+- Improve access control for payment operations and configuration in Magento admin.
+
 2.16.3, 2026-12-07:
 - Bug fix: Fix order creation after cart change with Hyvä Checkout.
 - Update all domains payment means.

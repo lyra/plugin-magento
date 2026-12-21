@@ -643,6 +643,11 @@ define(
                 storage.post(
                     url.build('payzen/payment_rest/token?payzen_action=get_token_amount_in_cents' + '&displayAmount=' + displayAmount + '&displayCurrency=' + displayCurrency + '&baseAmount=' + baseAmount + '&baseCurrency=' + baseCurrency + '&form_key=' + $.mage.cookies.get('form_key'))
                 ).done(function(response) {
+                    if (response.amountincents === false) {
+                        me.messageContainer.addErrorMessage({message: me.translateError('PSP_999')});
+                        return;
+                    }
+
                     if (response.amountincents && krAmount && response.amountincents !== krAmount) {
                         // Refresh token since the amount in the embedded form is not up to date.
                         me.refreshToken();

@@ -13,6 +13,8 @@ use Lyranetwork\Payzen\Model\OrderException;
 
 class Redirect extends \Magento\Backend\App\Action
 {
+    const ADMIN_RESOURCE = 'Magento_Sales::create';
+
     /**
      * @var \Lyranetwork\Payzen\Helper\Data
      */

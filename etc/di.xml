@@ -11,6 +11,24 @@
 -->
 
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <virtualType name="Lyranetwork\Payzen\NotifyUrlScopeResolver" type="Magento\Framework\Url\ScopeResolver">
+        <arguments>
+            <argument name="areaCode" xsi:type="string">frontend</argument>
+        </arguments>
+    </virtualType>
+
+    <virtualType name="Lyranetwork\Payzen\NotifyUrlBuilder" type="Magento\Framework\Url">
+        <arguments>
+            <argument name="scopeResolver" xsi:type="object">Lyranetwork\Payzen\NotifyUrlScopeResolver</argument>
+        </arguments>
+    </virtualType>
+
+    <type name="Lyranetwork\Payzen\Helper\Data">
+        <arguments>
+            <argument name="notifyUrlBuilder" xsi:type="object" shared="false">Lyranetwork\Payzen\NotifyUrlBuilder</argument>
+        </arguments>
+    </type>
+
     <type name="Lyranetwork\Payzen\Model\Logger\Handler\Payzen">
         <arguments>
             <argument name="filesystem" xsi:type="object">Magento\Framework\Filesystem\Driver\File</argument>

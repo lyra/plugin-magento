@@ -46,7 +46,7 @@ class Cancel extends AbstractAction
         $walletIdentifier = $this->getRequest()->getPost('wallet_id', false);
 
         if ($customerId && $attribute && $maskedAttribute) {
-            if ($this->paymentHelper->deleteIdentifier($customerId, $attribute, $maskedAttribute, $alias, $walletIdentifier)) {
+            if ($this->paymentHelper->deleteIdentifier($customerId, $attribute, $maskedAttribute, $walletIdentifier ? $alias : false)) {
                 $this->messageManager->addSuccessMessage(__('The stored means of payment was successfully deleted.'));
             } else {
                 $this->messageManager->addErrorMessage(__('The stored means of payment could not be deleted.'));
