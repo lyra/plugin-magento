@@ -15,13 +15,22 @@ namespace Lyranetwork\Payzen\Block\Adminhtml\System\Config\Form\Field;
 class NotifyUrl extends Label
 {
     /**
+     * @var \Lyranetwork\Payzen\Helper\Data
+     */
+    protected $dataHelper;
+
+    /**
      * @param \Lyranetwork\Payzen\Block\Adminhtml\System\Config\Form\Field\Context $context
+     * @param \Lyranetwork\Payzen\Helper\Data $dataHelper
      * @param array $data
      */
     public function __construct(
         \Lyranetwork\Payzen\Block\Adminhtml\System\Config\Form\Field\Context $context,
+        \Lyranetwork\Payzen\Helper\Data $dataHelper,
         array $data = []
     ) {
+        $this->dataHelper = $dataHelper;
+
         parent::__construct($context, $data);
     }
 
@@ -33,23 +42,9 @@ class NotifyUrl extends Label
      */
     public function render(\Magento\Framework\Data\Form\Element\AbstractElement $element)
     {
-        $store = $this->_storeManager->getDefaultStoreView();
-
-        if (! $store) { // If no default store, retrieve any other.
-            foreach ($this->_storeManager->getStores() as $aStore) {
-                $store = $aStore;
-                break;
-            }
-        }
-
-        $params = [
-            '_secure' => $store->isCurrentlySecure(),
-            '_nosid' => true
-        ];
-
-        $notifyUrl = $this->_urlBuilder->setScope($store->getId())
-            ->getUrl($element->getValue(), $params);
-        $element->setValue($notifyUrl);
+        $fieldConfig = $element->getData('field_config');
+        $notifyUrl = $this->dataHelper->getConfiguredNotifyUrl($fieldConfig['id']);
+        $element->setValue($notifyUrl !== null ? $notifyUrl : '');
 
         if (($element->getComment() != null) && (strpos($element->getComment(), '<img') === false)) {
             $warnImg = $this->getViewFileUrl('Lyranetwork_Payzen::images/warn.png');

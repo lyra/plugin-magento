@@ -38,25 +38,30 @@ class Response extends \Magento\Framework\App\Action\Action
      */
     protected $paymentHelper;
 
+    protected $orderLock;
+
     /**
      * @param \Magento\Framework\App\Action\Context $context
      * @param \Magento\Quote\Api\CartRepositoryInterface $quoteRepository
      * @param \Lyranetwork\Payzen\Controller\Processor\ResponseProcessor $responseProcessor
      * @param \Magento\Framework\View\Result\PageFactory $resultPageFactory
      * @param \Lyranetwork\Payzen\Helper\Payment $paymentHelper
+     * @param \Lyranetwork\Payzen\Helper\OrderLock $orderLock
      */
     public function __construct(
         \Magento\Framework\App\Action\Context $context,
         \Magento\Quote\Api\CartRepositoryInterface $quoteRepository,
         \Lyranetwork\Payzen\Controller\Processor\ResponseProcessor $responseProcessor,
         \Magento\Framework\View\Result\PageFactory $resultPageFactory,
-        \Lyranetwork\Payzen\Helper\Payment $paymentHelper
+        \Lyranetwork\Payzen\Helper\Payment $paymentHelper,
+        \Lyranetwork\Payzen\Helper\OrderLock $orderLock
     ) {
         $this->quoteRepository = $quoteRepository;
         $this->responseProcessor = $responseProcessor;
         $this->resultPageFactory = $resultPageFactory;
         $this->dataHelper = $responseProcessor->getDataHelper();
         $this->paymentHelper = $paymentHelper;
+        $this->orderLock = $orderLock;
 
         parent::__construct($context);
     }
@@ -76,14 +81,9 @@ class Response extends \Magento\Framework\App\Action\Action
 
             $order = $data['order'];
             $response = $data['response'];
-            $result = $this->responseProcessor->execute($order, $response);
-
-            $updateOrder = $this->getRequest()->getParam('payzen_update_order', false);
-            if ($updateOrder) {
-                return null;
-            }
-
-            return $this->redirectResponse($order, $result['case'], $result['warn']);
+            return $this->orderLock->execute($order, function ($order) use ($response) {
+                return $this->processResponse($order, $response);
+            });
         } catch (\Lyranetwork\Payzen\Model\ResponseException $e) {
             $this->dataHelper->log($e->getMessage(), \Psr\Log\LogLevel::ERROR);
             return $this->redirectError($order);
@@ -93,6 +93,16 @@ class Response extends \Magento\Framework\App\Action\Action
     protected function prepareResponse($params)
     {
         return $this->responseProcessor->prepareResponse($params);
+    }
+
+    protected function processResponse($order, $response)
+    {
+        $result = $this->responseProcessor->execute($order, $response);
+        if ($this->getRequest()->getParam('payzen_update_order', false)) {
+            return null;
+        }
+
+        return $this->redirectResponse($order, $result['case'], $result['warn']);
     }
 
     /**

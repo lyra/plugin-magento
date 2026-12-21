@@ -119,7 +119,7 @@ class Multi extends Payzen
         // Set payment_src to MOTO for backend payments.
         if ($this->dataHelper->isBackend()) {
             $this->payzenRequest->set('payment_src', 'MOTO');
-            $this->payzenRequest->addExtInfo('admin_user_id', $this->authSession->getUser()->getId());
+            $this->payzenRequest->set('return_mode', 'GET');
         }
 
         $info = $this->getInfoInstance();

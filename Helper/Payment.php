@@ -1073,7 +1073,20 @@ class Payment
     public function restoreQuoteForOrder($order)
     {
         $checkout = $this->dataHelper->getCheckout();
-        $quote = $this->quoteRepository->get($order->getQuoteId());
+        if (! $order->getQuoteId()) {
+            $this->dataHelper->log("No quote to restore for order #{$order->getIncrementId()}.", \Psr\Log\LogLevel::WARNING);
+
+            return;
+        }
+
+        try {
+            $quote = $this->quoteRepository->get($order->getQuoteId());
+        } catch (\Magento\Framework\Exception\NoSuchEntityException $e) {
+            $this->dataHelper->log("Quote #{$order->getQuoteId()} no longer exists for order #{$order->getIncrementId()}.", \Psr\Log\LogLevel::WARNING);
+
+            return;
+        }
+
         if ($quote->getId()) {
             $this->dataHelper->log("Restore cart for order #{$order->getIncrementId()} to allow re-order quicker.");
             $quote->setIsActive(true)->setReservedOrderId(null);

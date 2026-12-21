@@ -146,6 +146,11 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
     protected $transactionRepository;
 
     /**
+     * @var \Magento\Framework\UrlInterface
+     */
+    protected $notifyUrlBuilder;
+
+    /**
      * @param \Lyranetwork\Payzen\Helper\Context $context
      * @param \Magento\Store\Model\StoreManagerInterface $storeManager
      * @param \Magento\Framework\App\MaintenanceMode $maintenanceMode
@@ -164,6 +169,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
      * @param \Magento\Sales\Api\OrderRepositoryInterface $orderRepository,
      * @param \Magento\Framework\Api\SearchCriteriaBuilder $searchCriteriaBuilder
      * @param \Magento\Sales\Model\Order\Payment\Transaction\Repository $transactionRepository
+     * @param \Magento\Framework\UrlInterface $notifyUrlBuilder
      */
     public function __construct(
         \Lyranetwork\Payzen\Helper\Context $context,
@@ -183,7 +189,8 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
         \Magento\Backend\Model\Session\Quote $backendSession,
         \Magento\Sales\Api\OrderRepositoryInterface $orderRepository,
         \Magento\Framework\Api\SearchCriteriaBuilder $searchCriteriaBuilder,
-        \Magento\Sales\Model\Order\Payment\Transaction\Repository $transactionRepository
+        \Magento\Sales\Model\Order\Payment\Transaction\Repository $transactionRepository,
+        \Magento\Framework\UrlInterface $notifyUrlBuilder
     ) {
         parent::__construct($context);
 
@@ -204,6 +211,7 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
         $this->orderRepository = $orderRepository;
         $this->searchCriteriaBuilder = $searchCriteriaBuilder;
         $this->transactionRepository = $transactionRepository;
+        $this->notifyUrlBuilder = $notifyUrlBuilder;
     }
 
     /**
@@ -273,6 +281,77 @@ class Data extends \Magento\Framework\App\Helper\AbstractHelper
     public function getRestReturnUrl()
     {
         return $this->_getUrl('payzen/payment_rest/response', ['_secure' => true]);
+    }
+
+    /**
+     * Return the IPN (Instant Payment Notification) callback URL for redirection payments.
+     *
+     * The path and store scope match the notification URL shown in admin.
+     *
+     * @return string|null Absolute notify URL, or null if unavailable
+     */
+    public function getNotifyUrl(): ?string
+    {
+        return $this->getConfiguredNotifyUrl('notify_url');
+    }
+
+    /**
+     * Return the IPN (Instant Payment Notification) callback URL for REST payments.
+     *
+     * The path and store scope match the notification URL shown in admin.
+     *
+     * @return string|null Absolute notify URL, or null if unavailable
+     */
+    public function getRestNotifyUrl(): ?string
+    {
+        return $this->getConfiguredNotifyUrl('rest_notify_url');
+    }
+
+    /**
+     * Build a frontend notification URL for the configured store.
+     *
+     * @param string $field
+     * @return string|null
+     */
+    public function getConfiguredNotifyUrl(string $field): ?string
+    {
+        if (! in_array($field, ['notify_url', 'rest_notify_url'], true)) {
+            $this->logger->warning('Invalid notification URL configuration field: ' . $field);
+
+            return null;
+        }
+
+        $store = $this->storeManager->getDefaultStoreView();
+
+        if (! $store) {
+            foreach ($this->storeManager->getStores() as $aStore) {
+                $store = $aStore;
+                break;
+            }
+        }
+
+        if (! $store) {
+            $this->logger->warning('Cannot build notification URL without a store view.');
+
+            return null;
+        }
+
+        $path = $this->scopeConfig->getValue(
+            'payzen/general/' . $field,
+            ScopeConfigInterface::SCOPE_TYPE_DEFAULT
+        );
+
+        if (! is_string($path) || trim($path) === '') {
+            $this->logger->warning('Missing notification URL configuration: ' . $field);
+
+            return null;
+        }
+
+        return $this->notifyUrlBuilder->setScope($store->getId())
+            ->getUrl(trim($path), [
+                '_secure' => $store->isFrontUrlSecure(),
+                '_nosid' => true
+            ]);
     }
 
     /**

@@ -13,6 +13,8 @@ use Lyranetwork\Payzen\Model\ResponseException;
 
 class Check extends \Magento\Backend\App\Action
 {
+    const ADMIN_RESOURCE = 'Magento_Sales::create';
+
     /**
      * @var \Lyranetwork\Payzen\Controller\Processor\CheckProcessor
      */
@@ -23,18 +25,23 @@ class Check extends \Magento\Backend\App\Action
      */
     protected $rawResultFactory;
 
+    protected $orderLock;
+
     /**
      * @param \Magento\Backend\App\Action\Context $context
      * @param \Lyranetwork\Payzen\Controller\Processor\CheckProcessor $checkProcessor
      * @param \Magento\Framework\Controller\Result\RawFactory $rawResultFactory
+     * @param \Lyranetwork\Payzen\Helper\OrderLock $orderLock
      */
     public function __construct(
         \Magento\Backend\App\Action\Context $context,
         \Lyranetwork\Payzen\Controller\Processor\CheckProcessor $checkProcessor,
-        \Magento\Framework\Controller\Result\RawFactory $rawResultFactory
+        \Magento\Framework\Controller\Result\RawFactory $rawResultFactory,
+        \Lyranetwork\Payzen\Helper\OrderLock $orderLock
     ) {
         $this->checkProcessor = $checkProcessor;
         $this->rawResultFactory = $rawResultFactory;
+        $this->orderLock = $orderLock;
 
         parent::__construct($context);
     }
@@ -52,12 +59,14 @@ class Check extends \Magento\Backend\App\Action
             $order = $data['order'];
             $response = $data['response'];
 
-            $case = $this->checkProcessor->execute($order, $response);
-            if ($case === 'payment_ko_on_order_ok') {
-                throw new ResponseException($response->getOutputForGateway($case));
-            }
+            return $this->orderLock->execute($order, function ($order) use ($response) {
+                $case = $this->checkProcessor->execute($order, $response);
+                if ($case === 'payment_ko_on_order_ok') {
+                    throw new ResponseException($response->getOutputForGateway($case));
+                }
 
-            return $this->renderResponse($response->getOutputForGateway($case));
+                return $this->renderResponse($response->getOutputForGateway($case));
+            });
         } catch (\Lyranetwork\Payzen\Model\ResponseException $e) {
             return $this->renderResponse($e->getMessage());
         }

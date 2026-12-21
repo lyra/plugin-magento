@@ -331,6 +331,9 @@ abstract class Payzen extends \Magento\Payment\Model\Method\AbstractMethod
             }
         }
 
+        // A null value clears the optional IPN URL if it is unavailable.
+        $this->payzenRequest->set('url_check', $this->dataHelper->getNotifyUrl());
+
         // Set method-specific parameters.
         $this->setExtraFields($order);
 

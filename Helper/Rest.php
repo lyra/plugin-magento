@@ -10,6 +10,7 @@
 namespace Lyranetwork\Payzen\Helper;
 
 use Lyranetwork\Payzen\Model\Api\Form\Api as PayzenApi;
+use Lyranetwork\Payzen\Model\ResponseException;
 
 class Rest
 {
@@ -18,13 +19,171 @@ class Rest
      */
     protected $dataHelper;
 
+    protected $storeManager;
+
     /**
      * @param \Lyranetwork\Payzen\Helper\Data $dataHelper
+     * @param \Magento\Store\Model\StoreManagerInterface $storeManager
      */
     public function __construct(
-        \Lyranetwork\Payzen\Helper\Data $dataHelper
+        \Lyranetwork\Payzen\Helper\Data $dataHelper,
+        \Magento\Store\Model\StoreManagerInterface $storeManager
     ) {
         $this->dataHelper = $dataHelper;
+        $this->storeManager = $storeManager;
+    }
+
+    public function authenticateResponse($params, array $answer, $isIpn)
+    {
+        $storeId = isset($answer['transactions'][0]['metadata']['store_id'])
+            ? $answer['transactions'][0]['metadata']['store_id'] : null;
+        if ($storeId !== null && ((! is_int($storeId) && ! is_string($storeId))
+            || ! ctype_digit((string) $storeId))) {
+            $this->dataHelper->log('Invalid store ID in REST response metadata.', \Psr\Log\LogLevel::ERROR);
+            throw new ResponseException('Invalid store ID in REST response metadata.');
+        }
+
+        $stores = $this->storeManager->getStores(true);
+        $authenticatedStores = [];
+
+        // Older tokens do not contain a store ID: authenticate before looking up any order.
+        foreach ($stores as $store) {
+            if ($storeId !== null && (string) $store->getId() !== (string) $storeId) {
+                continue;
+            }
+
+            $key = $isIpn ? $this->getPrivateKey($store->getId()) : $this->getReturnKey($store->getId());
+            if ($this->checkResponseHash($params, $key)) {
+                $authenticatedStores[] = (string) $store->getId();
+            }
+        }
+
+        if (! $authenticatedStores) {
+            $this->dataHelper->log('REST response authentication failed.', \Psr\Log\LogLevel::ERROR);
+            throw new ResponseException('<span style="display:none">KO-Invalid REST signature.' . "\n" . '</span>');
+        }
+
+        return $authenticatedStores;
+    }
+
+    public function validateOrderPayment($order, $response)
+    {
+        $quoteId = $response->getExtInfo('quote_id');
+        if ($quoteId && (string) $quoteId !== (string) $order->getQuoteId()) {
+            $this->rejectOrderPayment($order, 'Payment quote does not match order quote.');
+        }
+
+        $accepted = $response->isAcceptedPayment();
+        $quoteBasedFailure = ! $accepted && $quoteId;
+        if (! $accepted && ! $quoteBasedFailure) {
+            return;
+        }
+
+        if ($accepted && $response->get('operation_type') === 'CREDIT') {
+            $paidStatus = $this->dataHelper->getCommonConfigData('registered_order_status', $order->getStoreId());
+            if (in_array($order->getStatus(), [$paidStatus, 'complete'], true)) {
+                return;
+            }
+
+            $this->rejectOrderPayment($order, 'A credit cannot confirm an unpaid order.');
+        }
+
+        $currency = PayzenApi::findCurrencyByAlphaCode($order->getOrderCurrencyCode());
+        $amount = $order->getGrandTotal();
+        if ($this->dataHelper->getCommonConfigData('online_transactions_currency', $order->getStoreId()) == '2'
+            || ! $currency) {
+            $currency = PayzenApi::findCurrencyByAlphaCode($order->getBaseCurrencyCode());
+            $amount = $order->getBaseGrandTotal();
+        }
+
+        if (! $currency || (string) $response->get('currency') !== (string) PayzenApi::getCurrencyNumCode($currency->getAlpha3())) {
+            $this->rejectOrderPayment($order, 'Payment currency does not match order currency.');
+        }
+
+        $paidAmount = $response->get('amount');
+        $expectedAmount = $currency->convertAmountToInteger($amount);
+        if ((! is_int($paidAmount) && ! is_string($paidAmount)) || ! ctype_digit((string) $paidAmount)
+            || (string) $paidAmount !== (string) $expectedAmount) {
+            if ((is_int($paidAmount) || is_string($paidAmount)) && ctype_digit((string) $paidAmount)) {
+                $loggedPaidAmount = round($currency->convertAmountToFloat($paidAmount), $currency->getDecimals())
+                    . ' ' . $currency->getAlpha3();
+            } else {
+                $loggedPaidAmount = is_scalar($paidAmount) ? substr((string) $paidAmount, 0, 64) : gettype($paidAmount);
+            }
+
+            $this->rejectOrderPayment($order, "Payment amount {$loggedPaidAmount} does not match order total "
+                . "{$amount} {$currency->getAlpha3()}."
+            );
+        }
+
+        if (! $accepted) {
+            return;
+        }
+
+        if ($response->get('card_brand') === 'MULTI') {
+            $sequence = json_decode($response->get('payment_seq'), true);
+            if (! isset($sequence['transactions']) || ! is_array($sequence['transactions'])) {
+                $this->rejectOrderPayment($order, 'Invalid payment sequence.');
+            }
+
+            $total = 0;
+            $statuses = array_merge(PayzenApi::getSuccessStatuses(), PayzenApi::getPendingStatuses());
+            foreach ($sequence['transactions'] as $transaction) {
+                if (! isset($transaction['operation_type'], $transaction['trans_status'])
+                    || $transaction['operation_type'] !== 'DEBIT'
+                    || ! in_array($transaction['trans_status'], $statuses, true)) {
+                    continue;
+                }
+
+                if (! isset($transaction['amount'], $transaction['currency'])
+                    || (! is_int($transaction['amount']) && ! is_string($transaction['amount']))
+                    || ! ctype_digit((string) $transaction['amount'])
+                    || (string) $transaction['currency'] !== (string) $response->get('currency')) {
+                    $this->rejectOrderPayment($order, 'Invalid amount or currency in payment sequence.');
+                }
+
+                $total += (int) $transaction['amount'];
+            }
+
+            if ((string) $total !== (string) $paidAmount) {
+                $this->rejectOrderPayment($order, 'Payment sequence total does not match order total.');
+            }
+        }
+
+        if ($response->get('operation_type') !== 'DEBIT') {
+            $this->rejectOrderPayment($order, 'Invalid payment operation type.');
+        }
+    }
+
+    private function rejectOrderPayment($order, $reason)
+    {
+        $message = "Invalid REST payment for order #{$order->getIncrementId()}: {$reason}";
+        $this->dataHelper->log($message, \Psr\Log\LogLevel::ERROR);
+
+        throw new ResponseException($message);
+    }
+
+    public function deactivateOrderQuote($order, \Magento\Quote\Api\CartRepositoryInterface $quoteRepository)
+    {
+        if (! $order->getQuoteId()) {
+            $this->dataHelper->log("No quote associated with order #{$order->getIncrementId()}.", \Psr\Log\LogLevel::WARNING);
+
+            return;
+        }
+
+        try {
+            $quote = $quoteRepository->get($order->getQuoteId());
+        } catch (\Magento\Framework\Exception\NoSuchEntityException $e) {
+            $this->dataHelper->log("Quote #{$order->getQuoteId()} no longer exists for order #{$order->getIncrementId()}.", \Psr\Log\LogLevel::WARNING);
+
+            return;
+        }
+
+        if ($quote->getIsActive()) {
+            $quote->setIsActive(false);
+            $quoteRepository->save($quote);
+            $this->dataHelper->log("Cleared quote, order ID: #{$order->getIncrementId()}.");
+        }
     }
 
     public function convertRestResult($answer, $isTransaction = false)
@@ -241,11 +400,17 @@ class Rest
 
     public function checkResponseFormat($data)
     {
-        return isset($data['kr-hash']) && isset($data['kr-hash-algorithm']) && isset($data['kr-answer']);
+        return isset($data['kr-hash'], $data['kr-hash-algorithm'], $data['kr-answer'])
+            && is_string($data['kr-hash']) && is_string($data['kr-hash-algorithm'])
+            && is_string($data['kr-answer']);
     }
 
     public function checkResponseHash($data, $key)
     {
+        if (! $this->checkResponseFormat($data) || ! is_string($key) || $key === '') {
+            return false;
+        }
+
         $supportedSignAlgos = array('sha256_hmac');
 
         // Check if the hash algorithm is supported.
@@ -260,7 +425,7 @@ class Rest
         $hash = hash_hmac('sha256', $krAnswer, $key);
 
         // Return true if calculated hash and sent hash are the same.
-        return ($hash === $data['kr-hash']);
+        return hash_equals($hash, $data['kr-hash']);
     }
 
     /**
